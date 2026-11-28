@@ -1,5 +1,5 @@
-// Адрес Cloudflare Worker (вставьте между кавычками, например: "https://nefrit-api.ваш-ник.workers.dev")
-window.WORKER_URL="";
+// Адрес Cloudflare Worker (вставьте между кавычками)
+window.WORKER_URL="https://nefrit-api.nefrit-figures.workers.dev";
 // Цены в рублях: меняйте числа здесь, index.html трогать не нужно
 window.PRICES={
   raiden: 6000,
@@ -19,6 +19,6 @@ window.PRICES={
 window.CONTACT={
   tg:"@nefrit_figures_support",
   email:"nefrit.figures@gmail.com",
-  // Замените строку ниже на ваши данные продавца при необходимости:
+  // ОБЯЗАТЕЛЬНО замените на реальные данные продавца до загрузки на GitHub:
   seller:"Продавец: ИП [Фамилия Имя Отчество], ИНН [000000000000], ОГРНИП [000000000000000]"
 };
