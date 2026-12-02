@@ -1,7 +1,7 @@
 // Cloudflare Worker «Нефрит»: оплата ЮKassa + заказы в Telegram.
 // Secrets: BOT_TOKEN, CHAT_ID, WEBHOOK_SECRET, YK_SECRET. Vars: ALLOWED_ORIGIN, BOT_NAME, YK_SHOP_ID. KV: ORDERS.
 // ВАЖНО: цены ниже должны совпадать с config.js (сервер доверяет только этим ценам).
-const PRICES={raiden:6000,citlali:16000,wise:15500,belle:15500,yae:5000,keqing:5000,ganyu:4500,yoimiya:9500,furina:5000,hutao:9500,mizuki:10500,tartaglia:8000};
+const PRICES={raiden:6,citlali:16000,wise:15500,belle:15500,yae:5000,keqing:5000,ganyu:4500,yoimiya:9500,furina:5000,hutao:9500,mizuki:10500,tartaglia:8000};
 const KB={inline_keyboard:[[{text:"Оплачен",callback_data:"paid"}],[{text:"В работе",callback_data:"work"}],[{text:"Код ПВЗ отправлен",callback_data:"code"}]]};
 const ST={paid:"✅ Оплачен",work:"🛠 В работе",code:"🔑 Код ПВЗ отправлен"};
 const tg=async(env,m,b)=>{for(let i=0;i<2;i++){try{const r=await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${m}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b),signal:AbortSignal.timeout(7000)});if(r.ok||(r.status<500&&r.status!==429))return r}catch{}}return{ok:false}};
