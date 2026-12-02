@@ -1,12 +1,26 @@
-// Cloudflare Worker «Нефрит». Secrets: BOT_TOKEN, CHAT_ID, WEBHOOK_SECRET. Vars: ALLOWED_ORIGIN, BOT_NAME (имя бота без @). KV: ORDERS.
+// Cloudflare Worker «Нефрит»: оплата ЮKassa + заказы в Telegram.
+// Secrets: BOT_TOKEN, CHAT_ID, WEBHOOK_SECRET, YK_SECRET. Vars: ALLOWED_ORIGIN, BOT_NAME, YK_SHOP_ID. KV: ORDERS.
+// ВАЖНО: цены ниже должны совпадать с config.js (сервер доверяет только этим ценам).
+const PRICES={raiden:6000,citlali:16000,wise:15500,belle:15500,yae:5000,keqing:5000,ganyu:4500,yoimiya:9500,furina:5000,hutao:9500,mizuki:10500,tartaglia:8000};
 const KB={inline_keyboard:[[{text:"Оплачен",callback_data:"paid"}],[{text:"В работе",callback_data:"work"}],[{text:"Код ПВЗ отправлен",callback_data:"code"}]]};
 const ST={paid:"✅ Оплачен",work:"🛠 В работе",code:"🔑 Код ПВЗ отправлен"};
 const tg=async(env,m,b)=>{for(let i=0;i<2;i++){try{const r=await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${m}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b),signal:AbortSignal.timeout(7000)});if(r.ok||(r.status<500&&r.status!==429))return r}catch{}}return{ok:false}};
+const yk=(env,method,path,body,key)=>fetch("https://api.yookassa.ru/v3"+path,{method,headers:{"Authorization":"Basic "+btoa(env.YK_SHOP_ID+":"+env.YK_SECRET),"Content-Type":"application/json",...(key?{"Idempotence-Key":key}:{})},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(9000)});
 const kvj=async(env,k)=>{try{return JSON.parse(await env.ORDERS.get(k))}catch{return null}};
 const put=(env,k,v)=>env.ORDERS.put(k,typeof v==="string"?v:JSON.stringify(v),{expirationTtl:5184000});
 const rnd=()=>Array.from(crypto.getRandomValues(new Uint8Array(10)),x=>"abcdefghjkmnpqrstuvwxyz23456789"[x%31]).join("");
 const say=(env,chat,text)=>tg(env,"sendMessage",{chat_id:chat,text});
 const tell=async(env,id,text)=>{if(!env.ORDERS)return false;const o=await kvj(env,"o:"+id);if(!o||!o.chat)return false;return !!(await say(env,o.chat,text)).ok};
+const toOwner=(env,o,status)=>tg(env,"sendMessage",{chat_id:env.CHAT_ID,text:`${o.text}\nСтатус: ${status}`,reply_markup:KB});
+async function onPaid(env,pid){
+const r=await yk(env,"GET","/payments/"+encodeURIComponent(pid));if(!r.ok)return;
+const p=await r.json(),num=p.metadata&&String(p.metadata.order||"").replace(/[^0-9]/g,"");
+if(p.status!=="succeeded"||!p.paid||!num)return;
+const o=await kvj(env,"o:"+num);if(!o||o.paid||Number(p.amount.value)!==Number(o.total))return;
+o.paid=true;await put(env,"o:"+num,o);
+await toOwner(env,o,ST.paid+" (ЮKassa)");
+await tell(env,num,`Оплата заказа #${num} получена ✅\nЗаказ передан в работу.`);
+}
 async function onMessage(env,m){
 const chat=String(m.chat.id),txt=m.text.trim();
 const sm=txt.match(/^\/start(?:@\w+)?\s+([A-Za-z0-9]{6,40})$/);
@@ -15,7 +29,7 @@ if(!env.ORDERS)return say(env,chat,"Сервис временно недосту
 const id=await env.ORDERS.get("t:"+sm[1]),o=id&&await kvj(env,"o:"+id);
 if(o&&(!o.chat||o.chat===chat)){
 o.chat=chat;await put(env,"o:"+id,o);
-await say(env,chat,`Заказ #${id} оформлен ✅\nМенеджер свяжется с вами здесь для подтверждения и оплаты. В этом чате мы будем присылать статус заказа, трек-номер и код получения.`);
+await say(env,chat,`Заказ #${id} ${o.paid?"оплачен":"оформлен"} ✅\nВ этом чате мы будем присылать статус заказа, трек-номер и код получения.`);
 await say(env,env.CHAT_ID,`Клиент подключил уведомления по заказу #${id}`);
 }else await say(env,chat,"Эта ссылка уже использована или устарела. Попробуйте позднее, сайт перегружен.");
 return;
@@ -29,7 +43,7 @@ const ok=await tell(env,id,text);
 await say(env,env.CHAT_ID,ok?`Отправлено клиенту (заказ #${id}) ✅`:`Клиент ещё не подключил бота. Напишите ему вручную${o&&o.tg?`: ${o.tg}`:""}.`);
 return;
 }
-if(txt==="/start"||txt.startsWith("/start@"))await say(env,chat,"Это бот заказов «Нефрит». Чтобы получать статус заказа, откройте ссылку из окна подтверждения на сайте.");
+if(txt==="/start"||txt.startsWith("/start@"))await say(env,chat,"Это бот заказов «Нефрит». Чтобы получать статус заказа, откройте ссылку на странице после оплаты.");
 }
 async function onCallback(env,q){
 await tg(env,"answerCallbackQuery",{callback_query_id:q.id});
@@ -40,7 +54,6 @@ const base=old.split("\n").filter(l=>!l.startsWith("Статус:")).join("\n").
 const t=new Date().toLocaleString("ru-RU",{timeZone:"Europe/Moscow",day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"});
 await tg(env,"editMessageText",{chat_id:q.message.chat.id,message_id:q.message.message_id,text:`${base}\nСтатус: ${ST[q.data]} (${t})`,reply_markup:KB});
 const idm=old.match(/#([A-Za-z0-9]+)/);if(!idm)return;
-if(q.data==="paid")await tell(env,idm[1],`Оплата заказа #${idm[1]} получена ✅\nЗаказ передан в работу.`);
 if(q.data==="work")await tell(env,idm[1],`Заказ #${idm[1]} в работе 🛠\nКогда посылку отправим, пришлём трек-номер.`);
 }
 export default{
@@ -52,22 +65,37 @@ const up=await req.json().catch(()=>null);
 if(up)ctx.waitUntil((async()=>{try{if(up.callback_query)await onCallback(env,up.callback_query);if(up.message&&up.message.text)await onMessage(env,up.message)}catch(e){}})());
 return new Response("ok");
 }
+if(u.pathname==="/yk"){
+if(req.method!=="POST")return new Response("no",{status:405});
+const n=await req.json().catch(()=>null),pid=n&&n.object&&n.object.id;
+if(n&&n.event==="payment.succeeded"&&pid&&env.YK_SECRET&&env.ORDERS)ctx.waitUntil(onPaid(env,String(pid)).catch(()=>{}));
+return new Response("ok");
+}
 if(req.method==="GET")return new Response("Nefrit API OK");
 const ao=(env.ALLOWED_ORIGIN||"").trim().replace(/\/+$/,"").toLowerCase();
 const cors={"Access-Control-Allow-Origin":ao,"Access-Control-Allow-Headers":"Content-Type","Access-Control-Allow-Methods":"POST, OPTIONS"},J={...cors,"Content-Type":"application/json"};
 if(req.method==="OPTIONS")return new Response(null,{headers:cors});
 if(req.method!=="POST"||!ao||(req.headers.get("Origin")||"").toLowerCase()!==ao)return new Response("no",{status:403,headers:cors});
 let o;try{o=await req.json()}catch{return new Response("bad",{status:400,headers:cors})}
-const s=v=>String(v||"").slice(0,200),items=(Array.isArray(o.items)?o.items:[]).slice(0,20);
-if(!items.length||!o.name||!o.fam||!o.tg)return new Response("bad",{status:400,headers:cors});
-const sum=items.reduce((a,i)=>a+Number(i.price)*Number(i.q),0),promo=o.promo==="NEFRIT10",total=promo?Math.round(sum*0.9):sum;
-if(!(sum>0))return new Response("bad",{status:400,headers:cors});
+const bad=()=>new Response("bad",{status:400,headers:cors}),s=v=>String(v||"").slice(0,200),items=[];
+for(const i of(Array.isArray(o.items)?o.items:[]).slice(0,20)){const p=PRICES[i&&i.id],q=Math.floor(Number(i&&i.q));if(!p||!(q>0&&q<=10))return bad();items.push({name:s(i.name)||i.id,q,price:p})}
+if(!items.length||!o.name||!o.fam||!o.tg)return bad();
+const sum=items.reduce((a,i)=>a+i.price*i.q,0),promo=o.promo==="NEFRIT10",total=promo?Math.round(sum*0.9):sum;
 if(sum>100000)return new Response(JSON.stringify({ok:false,error:"limit"}),{status:400,headers:J});
-let num="",id,tok="",link="";
-if(env.ORDERS){num=String((parseInt(await env.ORDERS.get("n"))||1000)+1);id="#"+num;tok=rnd();if(env.BOT_NAME)link=`https://t.me/${env.BOT_NAME.replace("@","")}?start=${tok}`}
-else id="#"+Math.floor(Date.now()/1000).toString(36).toUpperCase();
-const text=`Новый заказ ${id}\n${items.map(i=>`• ${s(i.name)} × ${Number(i.q)} = ${Number(i.price)*Number(i.q)} ₽`).join("\n")}\n${promo?"Промокод NEFRIT10 (−10%)\n":""}Итого: ${total} ₽\n\nПолучатель: ${s(o.fam)} ${s(o.name)}\nСвязь: ${s(o.tg)}\nДоставка: ${s(o.delivery)}\nГород: ${s(o.city)}\nАдрес пункта: ${s(o.point)}\n\nОтветьте на это сообщение словами «трек …» или «код …», бот перешлёт их клиенту.\nСтатус: 🆕 Новый заказ`;
-const [r]=await Promise.all([tg(env,"sendMessage",{chat_id:env.CHAT_ID,text,reply_markup:KB}),env.ORDERS?Promise.all([env.ORDERS.put("n",num),put(env,"o:"+num,{chat:null,delivery:s(o.delivery),point:s(o.point),tg:s(o.tg)}),put(env,"t:"+tok,num)]).catch(()=>{}):0]);
+if(!env.ORDERS)return new Response(JSON.stringify({ok:false}),{status:503,headers:J});
+const num=String((parseInt(await env.ORDERS.get("n"))||1000)+1),id="#"+num,tok=rnd(),link=env.BOT_NAME?`https://t.me/${env.BOT_NAME.replace("@","")}?start=${tok}`:"";
+const text=`Новый заказ ${id}\n${items.map(i=>`• ${i.name} × ${i.q} = ${i.price*i.q} ₽`).join("\n")}\n${promo?"Промокод NEFRIT10 (−10%)\n":""}Итого: ${total} ₽\n\nПолучатель: ${s(o.fam)} ${s(o.name)}\nСвязь: ${s(o.tg)}\nДоставка: ${s(o.delivery)}\nГород: ${s(o.city)}\nАдрес пункта: ${s(o.point)}\n\nОтветьте на это сообщение словами «трек …» или «код …», бот перешлёт их клиенту.`;
+const rec={chat:null,delivery:s(o.delivery),point:s(o.point),tg:s(o.tg),text,total,paid:false};
+await Promise.all([env.ORDERS.put("n",num),put(env,"o:"+num,rec),put(env,"t:"+tok,num)]);
+if(!env.YK_SECRET){ // оплата не подключена: заказ сразу уходит в Telegram
+const r=await toOwner(env,rec,"🆕 Новый заказ");
 if(!r.ok)return new Response(JSON.stringify({ok:false}),{status:502,headers:J});
-return new Response(JSON.stringify({ok:true,id,orderId:id,total,link}),{status:200,headers:J});
+return new Response(JSON.stringify({ok:true,id,total,link}),{status:200,headers:J});
+}
+const ret=`${ao}/thanks.html?o=${num}`+(link?`&l=${encodeURIComponent(link)}`:"");
+let url="";
+try{const r=await yk(env,"POST","/payments",{amount:{value:total.toFixed(2),currency:"RUB"},capture:true,confirmation:{type:"redirect",return_url:ret},description:`Заказ #${num}, Нефрит`,metadata:{order:num}},crypto.randomUUID());
+const j=await r.json();url=r.ok&&j.confirmation&&j.confirmation.confirmation_url||""}catch{}
+if(!url)return new Response(JSON.stringify({ok:false}),{status:502,headers:J});
+return new Response(JSON.stringify({ok:true,id,total,pay:url}),{status:200,headers:J});
 }};
