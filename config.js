@@ -2,7 +2,7 @@
 window.WORKER_URL="https://nefrit-api.nefrit-figures.workers.dev";
 // Цены в рублях: меняйте числа здесь, index.html трогать не нужно
 window.PRICES={
-  raiden: 6,
+  raiden: 6000,
   citlali: 16000,
   wise: 15500,
   belle: 15500,
