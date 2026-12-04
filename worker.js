@@ -66,7 +66,7 @@ const u=new URL(req.url);
 if(u.pathname==="/tg"){
 if(req.method!=="POST"||req.headers.get("X-Telegram-Bot-Api-Secret-Token")!==env.WEBHOOK_SECRET)return new Response("no",{status:403});
 const up=await req.json().catch(()=>null);
-if(up)ctx.waitUntil((async()=>{try{if(up.callback_query)await onCallback(env,up.callback_query);if(up.message&&up.message.text)await onMessage(env,up.message)}catch(e){}})());
+if(up)ctx.waitUntil((async()=>{try{if(up.callback_query)await onCallback(env,up.callback_query);if(up.message&&up.message.text)await onMessage(env,up.message)}catch(e){try{await say(env,env.CHAT_ID,"Ошибка бота: "+String(e&&e.message||e).slice(0,200))}catch{}}})());
 return new Response("ok");
 }
 if(u.pathname==="/yk"){
@@ -74,6 +74,13 @@ if(req.method!=="POST")return new Response("no",{status:405});
 const n=await req.json().catch(()=>null),pid=n&&n.object&&n.object.id;
 if(n&&n.event==="payment.succeeded"&&pid&&env.YK_SECRET&&env.ORDERS)ctx.waitUntil(onPaid(env,String(pid)).catch(()=>{}));
 return new Response("ok");
+}
+if(u.pathname==="/setup"){ // одноразовая настройка и проверка вебхука Telegram: /setup?key=<WEBHOOK_SECRET>
+if(!env.WEBHOOK_SECRET||u.searchParams.get("key")!==env.WEBHOOK_SECRET)return new Response("no",{status:403});
+let set=null,info=null;
+try{const r=await tg(env,"setWebhook",{url:u.origin+"/tg",secret_token:env.WEBHOOK_SECRET,allowed_updates:["message","callback_query"]});set=r.json?await r.json():r}catch(e){set={error:String(e)}}
+try{info=(await(await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/getWebhookInfo`,{signal:AbortSignal.timeout(7000)})).json()).result}catch(e){info={error:String(e)}}
+return new Response(JSON.stringify({setWebhook:set,webhook:info,settings:{kv:!!env.ORDERS,bot_name:!!env.BOT_NAME,yookassa:!!env.YK_SECRET,chat_id:!!env.CHAT_ID}},null,1),{headers:{"Content-Type":"application/json; charset=utf-8"}});
 }
 if(req.method==="GET")return new Response("Nefrit API OK");
 const ao=(env.ALLOWED_ORIGIN||"").trim().replace(/\/+$/,"").toLowerCase();
